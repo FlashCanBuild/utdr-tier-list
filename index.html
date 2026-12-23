@@ -43,7 +43,7 @@ button:disabled{opacity:.4}
 <section id="list" hidden></section>
 <div class="row" id="tools" hidden><button id="left">Move left</button><button id="right">Move right</button><button id="play">Play</button></div>
 <div class="row"><button id="toggle">Show tier list</button><button id="copy">Copy results</button></div>
-<div class="row"><button id="reload">Reload track lists</button></div>
+<div class="row"><button id="reload">Reload track lists</button><button id="paste" hidden>Paste playlist link</button></div>
 <script>
 const albums = [
   ['Undertale', 'OLAK5uy_l6pEkEJgy577R-aDlJ3Gkp5rmlgIOu8bc'],
@@ -57,7 +57,7 @@ const colors = ['#ff4d8d','#ff3b30','#ff9500','#ffd60a','#7bd938','#2ec9b7','#3d
 let picked = null;
 const key = 'ostTiers';
 const $ = id => document.getElementById(id);
-let state = { lists: [], order: {}, titles: {}, at: 0 };
+let state = { lists: [], order: {}, custom: {}, titles: {}, at: 0 };
 try { Object.assign(state, JSON.parse(localStorage.getItem(key))); } catch (e) {}
 let player, tracks = [], ready = false;
 
@@ -74,31 +74,47 @@ const current = () => tracks[state.at];
 names.forEach(n => state.order[n] = state.order[n] || []);
 const tierOf = id => names.find(n => state.order[n].includes(id));
 
+function makePlayer(vars, events) {
+  if (player) player.destroy();
+  $('video').innerHTML = '<div id="player"></div>';
+  player = new YT.Player('player', { playerVars: { playsinline: 1, rel: 0, ...vars }, events });
+}
+
 async function loadLists() {
-  let previous = '';
   for (let i = 0; i < albums.length; i++) {
     if (state.lists[i]) continue;
-    const [name, list, limit] = albums[i];
+    const [name, official, limit] = albums[i];
+    const list = state.custom[i] || official;
+    let code = 'none', ids;
     $('title').textContent = 'Loading ' + name + '…';
-    player.cuePlaylist({ listType: 'playlist', list });
-    let ids;
+    makePlayer({ listType: 'playlist', list }, { onError: e => code = e.data });
     for (let n = 0; n < 40; n++) {
       await sleep(500);
-      ids = player.getPlaylist();
-      if (ids && ids.length && ids.join() !== previous) break;
-      ids = null;
+      ids = player.getPlaylist && player.getPlaylist();
+      if (ids && ids.length) break;
     }
-    if (!ids) {
-      $('title').textContent = name + ' did not load. Check your signal, then tap Reload track lists.';
+    if (!ids || !ids.length) {
+      $('title').textContent = `${name} did not load (YouTube error: ${code}).`;
+      $('paste').hidden = false;
+      $('paste').onclick = () => {
+        const link = prompt('Paste a YouTube playlist link for ' + name);
+        const found = link && link.match(/list=([\w-]+)/);
+        if (!found) return;
+        state.custom[i] = found[1];
+        save();
+        location.reload();
+      };
       return;
     }
-    previous = ids.join();
     state.lists[i] = ids.slice(0, limit);
     save();
   }
   tracks = state.lists.flatMap((ids, i) => ids.map(id => ({ id, album: albums[i][0] })));
-  ready = true;
-  show(state.at, false);
+  makePlayer({}, {
+    onReady: () => { ready = true; show(state.at, false); },
+    onStateChange: e => { if (e.data === YT.PlayerState.ENDED) { player.seekTo(0); player.playVideo(); } },
+    onError: () => $('info').textContent = 'This video will not play here. Use Open in YouTube.'
+  });
 }
 
 function show(i, play) {
@@ -211,16 +227,7 @@ $('copy').onclick = async () => {
 };
 $('reload').onclick = () => { state.lists = []; save(); location.reload(); };
 
-window.onYouTubeIframeAPIReady = () => {
-  player = new YT.Player('player', {
-    playerVars: { playsinline: 1, rel: 0 },
-    events: {
-      onReady: loadLists,
-      onStateChange: e => { if (ready && e.data === YT.PlayerState.ENDED) { player.seekTo(0); player.playVideo(); } },
-      onError: () => { if (ready) $('info').textContent = 'This video will not play here. Use Open in YouTube.'; }
-    }
-  });
-};
+window.onYouTubeIframeAPIReady = loadLists;
 
 setInterval(() => {
   if (!ready) return;
