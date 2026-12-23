@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#000000">
+<title>OST Tier List</title>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#000;color:#fff;font:18px 'Pixelify Sans',monospace;padding:12px;max-width:480px;margin:auto}
+button,a.btn{font:inherit;color:#fff;background:#000;border:3px solid #fff;padding:12px 6px;text-align:center;text-decoration:none}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;margin:8px 0}
+.row>*{flex:1}
+#video{border:3px solid #fff;height:236px}
+#video iframe{width:100%;height:100%;border:0}
+#title{font-size:22px;min-height:56px;margin-top:8px}
+#info{color:#bbb;font-size:15px}
+#tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+#tiers button{font-size:26px;padding:14px;background:var(--c);border-color:var(--c);color:#000;font-weight:700}
+#tiers button.on{box-shadow:0 0 0 3px #000 inset,0 0 0 6px #fff inset}
+.tier b{background:var(--c);color:#000}
+.tier button.sel{background:#fff;color:#000}
+#tools{position:sticky;bottom:0;background:#000;padding:8px 0;margin:0}
+.tier{display:flex;border:2px solid #fff;margin-top:-2px}
+.tier b{width:56px;display:grid;place-items:center;border-right:2px solid #fff;flex:none}
+.tier div{display:flex;flex-wrap:wrap;gap:4px;padding:4px;min-height:44px}
+.tier button{font-size:14px;padding:4px 6px;border-width:1px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="video"><div id="player"></div></div>
+<p id="title">Loading track lists…</p>
+<p id="info"></p>
+<main id="rank">
+<div id="tiers"></div>
+<div class="row"><button id="prev">Back</button><button id="next">Skip</button></div>
+<div class="row"><button id="todo">Next unranked</button><a class="btn" id="yt" target="_blank">Open in YouTube</a></div>
+</main>
+<section id="list" hidden></section>
+<div class="row" id="tools" hidden><button id="left">Move left</button><button id="right">Move right</button><button id="play">Play</button></div>
+<div class="row"><button id="toggle">Show tier list</button><button id="copy">Copy results</button></div>
+<div class="row"><button id="reload">Reload track lists</button></div>
+<script>
+const albums = [
+  ['Undertale', 'OLAK5uy_l6pEkEJgy577R-aDlJ3Gkp5rmlgIOu8bc'],
+  ['Chapter 1', 'PLKXdyINOQYsbroHtsNBW6OJaNZKLh8lf6'],
+  ['Chapter 2', 'PLKXdyINOQYsbMHB5JF-mqNQOb-8WD0iDq'],
+  ['Chapters 3+4', 'PLKXdyINOQYsaHwm4rJ0QDFzsaZQNQjF0U'],
+  ['Chapter 5', 'PLKXdyINOQYsbqGQp08A83PtAWNBrY1FXP', 39]
+];
+const names = ['SS','S','A','B','C','D','E','F','SFX'];
+const colors = ['#ff4d8d','#ff3b30','#ff9500','#ffd60a','#7bd938','#2ec9b7','#3d9bff','#7477ff','#b96bff'];
+let picked = null;
+const key = 'ostTiers';
+const $ = id => document.getElementById(id);
+let state = { lists: [], order: {}, titles: {}, at: 0 };
+try { Object.assign(state, JSON.parse(localStorage.getItem(key))); } catch (e) {}
+let player, tracks = [], ready = false;
+
+const save = () => {
+  try { localStorage.setItem(key, JSON.stringify(state)); }
+  catch (e) { $('info').textContent = 'Could not save. Copy your results now.'; }
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clean = t => t
+  .replace(/^\d+\.\s*/, '')
+  .replace(/\s*\((UNDERTALE|DELTARUNE)[^()]*Soundtrack\)/i, '')
+  .replace(/\s*-\s*Toby Fox.*$/i, '');
+const current = () => tracks[state.at];
+names.forEach(n => state.order[n] = state.order[n] || []);
+const tierOf = id => names.find(n => state.order[n].includes(id));
+
+async function loadLists() {
+  let previous = '';
+  for (let i = 0; i < albums.length; i++) {
+    if (state.lists[i]) continue;
+    const [name, list, limit] = albums[i];
+    $('title').textContent = 'Loading ' + name + '…';
+    player.cuePlaylist({ listType: 'playlist', list });
+    let ids;
+    for (let n = 0; n < 40; n++) {
+      await sleep(500);
+      ids = player.getPlaylist();
+      if (ids && ids.length && ids.join() !== previous) break;
+      ids = null;
+    }
+    if (!ids) {
+      $('title').textContent = name + ' did not load. Check your signal, then tap Reload track lists.';
+      return;
+    }
+    previous = ids.join();
+    state.lists[i] = ids.slice(0, limit);
+    save();
+  }
+  tracks = state.lists.flatMap((ids, i) => ids.map(id => ({ id, album: albums[i][0] })));
+  ready = true;
+  show(state.at, false);
+}
+
+function show(i, play) {
+  state.at = Math.max(0, Math.min(i, tracks.length - 1));
+  save();
+  const { id } = current();
+  play ? player.loadVideoById(id) : player.cueVideoById(id);
+  draw();
+}
+
+function draw() {
+  if (!ready) return;
+  const { id, album } = current();
+  $('title').textContent = state.titles[id] || 'Loading title…';
+  const done = tracks.filter(t => tierOf(t.id)).length;
+  $('info').textContent = `${album}, track ${state.at + 1} of ${tracks.length}. ${done} ranked.`;
+  $('yt').href = 'https://youtu.be/' + id;
+  [...$('tiers').children].forEach(b => b.classList.toggle('on', tierOf(id) === b.textContent));
+  $('prev').disabled = state.at === 0;
+}
+
+function drawList() {
+  $('list').replaceChildren(...names.map((n, k) => {
+    const row = document.createElement('div');
+    row.className = 'tier';
+    row.style.setProperty('--c', colors[k]);
+    row.innerHTML = `<b>${n}</b><div></div>`;
+    state.order[n].forEach(id => {
+      const b = document.createElement('button');
+      b.textContent = state.titles[id] || 'Untitled';
+      b.className = id === picked ? 'sel' : '';
+      b.onclick = () => pick(id);
+      row.lastChild.append(b);
+    });
+    return row;
+  }));
+  $('tools').hidden = !picked;
+}
+
+function pick(id) {
+  const tier = tierOf(id);
+  if (picked === id) picked = null;
+  else if (picked && tierOf(picked) === tier) {
+    const list = state.order[tier];
+    const a = list.indexOf(picked), b = list.indexOf(id);
+    [list[a], list[b]] = [list[b], list[a]];
+    picked = null;
+    save();
+  } else picked = id;
+  drawList();
+}
+
+function move(step) {
+  const list = state.order[tierOf(picked)];
+  const a = list.indexOf(picked), b = a + step;
+  if (b < 0 || b >= list.length) return;
+  [list[a], list[b]] = [list[b], list[a]];
+  save();
+  drawList();
+}
+
+function toggle() {
+  const showing = $('list').hidden;
+  picked = null;
+  $('tools').hidden = true;
+  if (showing) drawList();
+  $('list').hidden = !showing;
+  $('rank').hidden = showing;
+  $('toggle').textContent = showing ? 'Back to ranking' : 'Show tier list';
+}
+
+names.forEach((n, k) => {
+  const b = document.createElement('button');
+  b.textContent = n;
+  b.style.setProperty('--c', colors[k]);
+  b.onclick = () => {
+    if (!ready) return;
+    const { id } = current();
+    if (tierOf(id) !== n) {
+      names.forEach(m => state.order[m] = state.order[m].filter(x => x !== id));
+      state.order[n].push(id);
+    }
+    save();
+    state.at < tracks.length - 1 ? show(state.at + 1, true) : draw();
+  };
+  $('tiers').append(b);
+});
+
+$('prev').onclick = () => ready && show(state.at - 1, true);
+$('next').onclick = () => ready && show(state.at + 1, true);
+$('todo').onclick = () => {
+  const i = tracks.findIndex(t => !tierOf(t.id));
+  if (ready && i >= 0) show(i, true);
+};
+$('toggle').onclick = toggle;
+$('left').onclick = () => move(-1);
+$('right').onclick = () => move(1);
+$('play').onclick = () => {
+  const i = tracks.findIndex(t => t.id === picked);
+  if (i < 0) return;
+  toggle();
+  show(i, true);
+  scrollTo(0, 0);
+};
+$('copy').onclick = async () => {
+  const text = names.map(n => n + ': ' + state.order[n].map(id => state.titles[id] || id).join(', ')).join('\n');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; }
+  catch (e) { $('copy').textContent = 'Copy failed'; }
+  setTimeout(() => $('copy').textContent = 'Copy results', 1500);
+};
+$('reload').onclick = () => { state.lists = []; save(); location.reload(); };
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('player', {
+    playerVars: { playsinline: 1, rel: 0 },
+    events: {
+      onReady: loadLists,
+      onStateChange: e => { if (ready && e.data === YT.PlayerState.ENDED) { player.seekTo(0); player.playVideo(); } },
+      onError: () => { if (ready) $('info').textContent = 'This video will not play here. Use Open in YouTube.'; }
+    }
+  });
+};
+
+setInterval(() => {
+  if (!ready) return;
+  const data = player.getVideoData();
+  const { id } = current();
+  if (data && data.video_id === id && data.title && !state.titles[id]) {
+    state.titles[id] = clean(data.title);
+    save();
+    draw();
+  }
+}, 500);
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
