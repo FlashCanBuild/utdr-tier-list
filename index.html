@@ -14,35 +14,32 @@ button,a.btn{font:inherit;color:#fff;background:#000;border:3px solid #fff;paddi
 button:disabled{opacity:.4}
 .row{display:flex;gap:8px;margin:8px 0}
 .row>*{flex:1}
-#video{border:3px solid #fff;height:236px}
+#top{position:sticky;top:0;background:#000;z-index:1;margin:-12px -12px 0;padding:8px 12px}
+#video{border:3px solid #fff;height:206px}
 #video iframe{width:100%;height:100%;border:0}
-#title{font-size:22px;min-height:56px;margin-top:8px}
-#info{color:#bbb;font-size:15px}
-#tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
-#tiers button{font-size:26px;padding:14px;background:var(--c);border-color:var(--c);color:#000;font-weight:700}
-#tiers button.on{box-shadow:0 0 0 3px #000 inset,0 0 0 6px #fff inset}
-.tier b{background:var(--c);color:#000}
-.tier button.sel{background:#fff;color:#000}
-#tools{position:sticky;bottom:0;background:#000;padding:8px 0;margin:0}
+#info{color:#bbb;font-size:14px}
 .tier{display:flex;border:2px solid #fff;margin-top:-2px}
-.tier b{width:56px;display:grid;place-items:center;border-right:2px solid #fff;flex:none}
-.tier div{display:flex;flex-wrap:wrap;gap:4px;padding:4px;min-height:44px}
-.tier button{font-size:14px;padding:4px 6px;border-width:1px}
+.tier b{width:48px;display:grid;place-items:center;flex:none;background:var(--c);color:#000}
+.drop{flex:1;display:flex;flex-wrap:wrap;gap:4px;padding:4px;min-height:44px}
+.tile{font-size:14px;padding:6px 8px;border:1px solid #fff;background:#000;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#tray{position:sticky;bottom:0;background:#000;padding:8px 0}
+#current{display:block;width:100%;font-size:20px;border:3px dashed #ff0;touch-action:none}
+.ghost{position:fixed;z-index:9;pointer-events:none;transform:translate(-50%,-120%);background:#fff;color:#000}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
+<div id="top">
 <div id="video"><div id="player"></div></div>
-<p id="title">Loading track lists…</p>
 <p id="info"></p>
-<main id="rank">
-<div id="tiers"></div>
-<div class="row"><button id="prev">Back</button><button id="next">Skip</button></div>
-<div class="row"><button id="todo">Next unranked</button><a class="btn" id="yt" target="_blank">Open in YouTube</a></div>
-</main>
-<section id="list" hidden></section>
-<div class="row" id="tools" hidden><button id="left">Move left</button><button id="right">Move right</button><button id="play">Play</button></div>
-<div class="row"><button id="toggle">Show tier list</button><button id="copy">Copy results</button></div>
+</div>
+<p id="title">Loading track lists…</p>
+<main id="board"></main>
+<div id="tray">
+<div id="current" class="tile">…</div>
+<div class="row"><button id="prev">Back</button><button id="next">Skip</button><button id="todo">Next unranked</button></div>
+</div>
+<div class="row"><a class="btn" id="yt" target="_blank">Open in YouTube</a><button id="copy">Copy results</button></div>
 <div class="row"><button id="reload">Reload track lists</button><button id="paste" hidden>Paste playlist link</button></div>
 <script>
 const albums = [
@@ -54,7 +51,7 @@ const albums = [
 ];
 const names = ['SS','S','A','B','C','D','E','F','SFX'];
 const colors = ['#ff4d8d','#ff3b30','#ff9500','#ffd60a','#7bd938','#2ec9b7','#3d9bff','#7477ff','#b96bff'];
-let picked = null;
+let drag = null;
 const key = 'ostTiers';
 const $ = id => document.getElementById(id);
 let state = { lists: [], order: {}, custom: {}, titles: {}, at: 0 };
@@ -125,99 +122,109 @@ function show(i, play) {
   draw();
 }
 
+function makeTile(el, id) {
+  el.onpointerdown = e => {
+    const start = { x: e.clientX, y: e.clientY };
+    const tray = el.id === 'current';
+    drag = { id, el, start, active: false };
+    drag.timer = setTimeout(lift, tray ? 0 : 250, start);
+  };
+  el.oncontextmenu = e => e.preventDefault();
+}
+
+function lift(point) {
+  if (!drag) return;
+  drag.active = true;
+  drag.ghost = document.createElement('div');
+  drag.ghost.className = 'tile ghost';
+  drag.ghost.textContent = state.titles[drag.id] || 'This track';
+  document.body.append(drag.ghost);
+  follow(point.x, point.y);
+  if (navigator.vibrate) navigator.vibrate(20);
+}
+
+function follow(x, y) {
+  drag.ghost.style.left = x + 'px';
+  drag.ghost.style.top = y + 'px';
+}
+
+function endDrag() {
+  if (!drag) return;
+  clearTimeout(drag.timer);
+  if (drag.ghost) drag.ghost.remove();
+  drag = null;
+  draw();
+}
+
+function drop(x, y) {
+  const zone = document.elementFromPoint(x, y)?.closest('.tier')?.querySelector('.drop');
+  if (!zone) return false;
+  const { id } = drag;
+  const before = [...zone.children].find(t => {
+    const r = t.getBoundingClientRect();
+    return t.dataset.id !== id && (y < r.top || (y <= r.bottom && x < r.left + r.width / 2));
+  });
+  const isNew = !tierOf(id);
+  names.forEach(n => state.order[n] = state.order[n].filter(v => v !== id));
+  const list = state.order[zone.dataset.tier];
+  list.splice(before ? list.indexOf(before.dataset.id) : list.length, 0, id);
+  save();
+  return isNew && id === current().id;
+}
+
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.active) {
+    if (Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) > 10) endDrag();
+    return;
+  }
+  follow(e.clientX, e.clientY);
+  if (e.clientY < $('top').getBoundingClientRect().bottom + 30) scrollBy(0, -12);
+  if (e.clientY > $('tray').getBoundingClientRect().top - 30) scrollBy(0, 12);
+});
+document.addEventListener('pointerup', e => {
+  if (!drag) return;
+  const { active, id, el } = drag;
+  const advance = active && drop(e.clientX, e.clientY);
+  endDrag();
+  if (advance && state.at < tracks.length - 1) show(state.at + 1, true);
+  else if (!active && el.id !== 'current') show(tracks.findIndex(t => t.id === id), true);
+});
+document.addEventListener('pointercancel', endDrag);
+document.addEventListener('touchmove', e => { if (drag?.active) e.preventDefault(); }, { passive: false });
+
 function draw() {
-  if (!ready) return;
+  if (!ready || drag) return;
   const { id, album } = current();
-  $('title').textContent = state.titles[id] || 'Loading title…';
+  $('title').hidden = true;
   const done = tracks.filter(t => tierOf(t.id)).length;
   $('info').textContent = `${album}, track ${state.at + 1} of ${tracks.length}. ${done} ranked.`;
   $('yt').href = 'https://youtu.be/' + id;
-  [...$('tiers').children].forEach(b => b.classList.toggle('on', tierOf(id) === b.textContent));
-  $('prev').disabled = state.at === 0;
-}
-
-function drawList() {
-  $('list').replaceChildren(...names.map((n, k) => {
+  $('current').textContent = (state.titles[id] || 'Loading title…') + (tierOf(id) ? ` (in ${tierOf(id)})` : '');
+  makeTile($('current'), id);
+  $('board').replaceChildren(...names.map((n, k) => {
     const row = document.createElement('div');
     row.className = 'tier';
     row.style.setProperty('--c', colors[k]);
-    row.innerHTML = `<b>${n}</b><div></div>`;
-    state.order[n].forEach(id => {
-      const b = document.createElement('button');
-      b.textContent = state.titles[id] || 'Untitled';
-      b.className = id === picked ? 'sel' : '';
-      b.onclick = () => pick(id);
-      row.lastChild.append(b);
+    row.innerHTML = `<b>${n}</b><div class="drop" data-tier="${n}"></div>`;
+    state.order[n].forEach(v => {
+      const tile = document.createElement('div');
+      tile.className = 'tile';
+      tile.dataset.id = v;
+      tile.textContent = state.titles[v] || 'Untitled';
+      makeTile(tile, v);
+      row.lastChild.append(tile);
     });
     return row;
   }));
-  $('tools').hidden = !picked;
+  $('prev').disabled = state.at === 0;
 }
-
-function pick(id) {
-  const tier = tierOf(id);
-  if (picked === id) picked = null;
-  else if (picked && tierOf(picked) === tier) {
-    const list = state.order[tier];
-    const a = list.indexOf(picked), b = list.indexOf(id);
-    [list[a], list[b]] = [list[b], list[a]];
-    picked = null;
-    save();
-  } else picked = id;
-  drawList();
-}
-
-function move(step) {
-  const list = state.order[tierOf(picked)];
-  const a = list.indexOf(picked), b = a + step;
-  if (b < 0 || b >= list.length) return;
-  [list[a], list[b]] = [list[b], list[a]];
-  save();
-  drawList();
-}
-
-function toggle() {
-  const showing = $('list').hidden;
-  picked = null;
-  $('tools').hidden = true;
-  if (showing) drawList();
-  $('list').hidden = !showing;
-  $('rank').hidden = showing;
-  $('toggle').textContent = showing ? 'Back to ranking' : 'Show tier list';
-}
-
-names.forEach((n, k) => {
-  const b = document.createElement('button');
-  b.textContent = n;
-  b.style.setProperty('--c', colors[k]);
-  b.onclick = () => {
-    if (!ready) return;
-    const { id } = current();
-    if (tierOf(id) !== n) {
-      names.forEach(m => state.order[m] = state.order[m].filter(x => x !== id));
-      state.order[n].push(id);
-    }
-    save();
-    state.at < tracks.length - 1 ? show(state.at + 1, true) : draw();
-  };
-  $('tiers').append(b);
-});
 
 $('prev').onclick = () => ready && show(state.at - 1, true);
 $('next').onclick = () => ready && show(state.at + 1, true);
 $('todo').onclick = () => {
   const i = tracks.findIndex(t => !tierOf(t.id));
   if (ready && i >= 0) show(i, true);
-};
-$('toggle').onclick = toggle;
-$('left').onclick = () => move(-1);
-$('right').onclick = () => move(1);
-$('play').onclick = () => {
-  const i = tracks.findIndex(t => t.id === picked);
-  if (i < 0) return;
-  toggle();
-  show(i, true);
-  scrollTo(0, 0);
 };
 $('copy').onclick = async () => {
   const text = names.map(n => n + ': ' + state.order[n].map(id => state.titles[id] || id).join(', ')).join('\n');
